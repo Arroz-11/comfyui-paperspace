@@ -1230,9 +1230,59 @@ def _hf_size(repo, file, token):
         return 0
 
 
+def r2_loras(prefixes):
+    """basename -> key for the files under the family's R2 prefixes (not the whole bucket)."""
+    s3, bucket = _r2_client()
+    out = {}
+    for prefix in prefixes:
+        for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix):
+            for o in page.get("Contents", []):
+                name = o["Key"].rsplit("/", 1)[-1]
+                if name:
+                    out.setdefault(name, o["Key"])
+    return out
+
+
+def fetch_loras(names, prefixes):
+    """Download into models/loras the named LoRAs that are missing, from the family's R2 prefixes only."""
+    dest = MODELS / "loras"
+    dest.mkdir(parents=True, exist_ok=True)
+    out = {"got": [], "have": [], "missing": []}
+    r2 = s3 = bucket = None
+    for name in names:
+        if (dest / name).is_file():
+            out["have"].append(name)
+            continue
+        r2 = r2 if r2 is not None else r2_loras(prefixes)
+        key = r2.get(name)
+        if not key:
+            out["missing"].append(name)
+            continue
+        s3, bucket = (s3, bucket) if s3 else _r2_client()
+        part = dest / (name + ".part")
+        try:
+            s3.download_file(bucket, key, str(part))
+            part.replace(dest / name)
+        finally:
+            part.unlink(missing_ok=True)
+        out["got"].append(name)
+    return out
+
+
+def drop_loras(names):
+    """Delete the named files from models/loras; a name with a folder in it is ignored."""
+    dropped = []
+    for name in names:
+        p = MODELS / "loras" / name
+        if "/" not in name and "\\" not in name and p.is_file():
+            p.unlink()
+            dropped.append(name)
+    return {"dropped": dropped}
+
+
 def switch_plan(spec):
     """spec: {"want": [{"name", "folder"?, "hf": {"repo", "file"}?}],
-              "r2_prefixes": ["<family>/"], "r2_folder": "loras"}
+              "r2_prefixes": ["<family>/"], "r2_folder": "loras", "r2_keep": [names]?}
     Every file under r2_prefixes is wanted too (into r2_folder)."""
     token = _keys().get("huggingface") or None
     prefixes = spec.get("r2_prefixes") or []
@@ -1250,8 +1300,9 @@ def switch_plan(spec):
     want = {}
     for w in spec.get("want", []):
         want[w["name"].replace("\\", "/").rsplit("/", 1)[-1]] = w
+    keep_r2 = spec.get("r2_keep")   # set: only these family files stay; the rest come on demand
     for name, (key, _, mine) in r2.items():
-        if mine and name not in want:
+        if mine and name not in want and (keep_r2 is None or name in keep_r2):
             want[name] = {"name": name, "folder": spec.get("r2_folder") or "loras"}
 
     keep, download, missing = [], [], []
