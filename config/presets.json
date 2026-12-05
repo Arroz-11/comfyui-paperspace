@@ -1683,6 +1683,13 @@
             "file": "10Eros_Max_8stepTurbo_v1.0_hybrid-int8_HQ.safetensors",
             "gb": 22.893,
             "official": false
+          },
+          {
+            "label": "Eros Max v1.0 Ref2VA Orthfix int8 HQ",
+            "repo": "TenStrip/10Eros-Max",
+            "file": "10Eros_Max_8stepTurbo_v1.0_ref2va-native_int8_mseclip_local_HQ.safetensors",
+            "gb": 22.893,
+            "official": false
           }
         ]
       },
